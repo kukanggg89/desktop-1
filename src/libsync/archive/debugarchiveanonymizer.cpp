@@ -6,6 +6,8 @@
 #include "archive/debugarchiveanonymizer.h"
 
 #include "archive/anonymizer.h"
+#include "common/syncjournaldb.h"
+#include "common/syncjournalfilerecord.h"
 
 #include <zlib.h>
 
@@ -45,8 +47,6 @@ bool isBinaryBlobValue(const QString &value)
     const auto trimmed = value.trimmed();
     return trimmed.contains(QLatin1String("@ByteArray(")) || trimmed.contains(QLatin1String("@Variant("));
 }
-}
-
 // Writes anonymized text as UTF-8, gzip compressed when the path ends in .gz.
 // Large logs stay small on disk this way, instead of piling up as plain text next to each other.
 class LogOutput
@@ -105,6 +105,8 @@ private:
     bool _plainFileOpen = false;
     bool _writeFailed = false;
 };
+}
+
 namespace OCC
 {
 
@@ -206,6 +208,22 @@ bool writeLookupTable(const Anonymizer &anonymizer, const QString &destinationPa
     }
     destinationStream.flush();
     return destinationFile.commit();
+}
+
+bool readJournalNames(SyncJournalDb &journal, QList<JournalName> &names)
+{
+    // The journal stays locked while the callback runs, so copy bytes only and decode later.
+    return journal.getFilesBelowPath({}, [&names](const SyncJournalFileRecord &record) {
+        const auto separatorIndex = record._path.lastIndexOf('/');
+        names.append({record._path.mid(separatorIndex + 1), record.isDirectory()});
+    });
+}
+
+void seedJournalNames(Anonymizer &anonymizer, const QList<JournalName> &names)
+{
+    for (const auto &journalName : names) {
+        anonymizer.seedName(QString::fromUtf8(journalName.name), journalName.isDirectory);
+    }
 }
 
 } // namespace DebugArchiveAnonymizer
