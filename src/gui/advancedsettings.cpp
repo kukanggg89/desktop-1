@@ -86,6 +86,26 @@ void seedAnonymizer(OCC::Anonymizer &anonymizer)
         anonymizer.seedUser(account->displayName());
         // The server version is four numbers and would otherwise be scrubbed as an IPv4 address.
         anonymizer.protect(account->serverVersion());
+
+        // A stock server reports these values, which are not a brand, so only custom values are hidden.
+        const auto stockName = QStringLiteral("Nextcloud");
+        const auto stockSlogan = QStringLiteral("a safe home for all your data");
+        const auto stockHost = QStringLiteral("nextcloud.com");
+
+        const auto &capabilities = account->capabilities();
+        for (const auto &themingName : {capabilities.serverThemingName(), capabilities.serverThemingProductName()}) {
+            if (themingName != stockName) {
+                anonymizer.seedApplicationName(themingName);
+            }
+        }
+        if (capabilities.serverThemingSlogan() != stockSlogan) {
+            anonymizer.seedApplicationName(capabilities.serverThemingSlogan());
+        }
+        for (const auto &themingUrl : {capabilities.serverThemingUrl(), capabilities.serverThemingImprintUrl(), capabilities.serverThemingPrivacyUrl()}) {
+            if (QUrl(themingUrl).host() != stockHost) {
+                anonymizer.seedServer(themingUrl);
+            }
+        }
     }
 
     anonymizer.seedUser(QFileInfo(QDir::homePath()).fileName());
