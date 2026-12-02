@@ -215,9 +215,18 @@ QString readText(const QString &path)
     return QString::fromUtf8(file.readAll());
 }
 
+gzFile openGzipFile(const QString &path, const char *mode)
+{
+#ifdef Q_OS_WIN
+    return gzopen_w(reinterpret_cast<const wchar_t *>(path.utf16()), mode);
+#else
+    return gzopen(path.toUtf8().constData(), mode);
+#endif
+}
+
 QByteArray readGzip(const QString &path)
 {
-    const auto gzipFile = gzopen(path.toUtf8().constData(), "rb");
+    const auto gzipFile = openGzipFile(path, "rb");
     if (!gzipFile) {
         return {};
     }
@@ -233,7 +242,7 @@ QByteArray readGzip(const QString &path)
 
 bool writeGzip(const QString &path, const QString &content)
 {
-    const auto gzipFile = gzopen(path.toUtf8().constData(), "wb");
+    const auto gzipFile = openGzipFile(path, "wb");
     if (!gzipFile) {
         return false;
     }
@@ -442,8 +451,47 @@ private Q_SLOTS:
     {
         QTemporaryDir temporaryDir;
         QVERIFY(temporaryDir.isValid());
+        const auto destinationPath = temporaryDir.filePath(u"out.log.gz"_s);
         Anonymizer anonymizer;
-        QVERIFY(!DebugArchiveAnonymizer::anonymizeLogFile(anonymizer, temporaryDir.filePath(u"does-not-exist.log"_s), temporaryDir.filePath(u"out.log.gz"_s)));
+        QVERIFY(!DebugArchiveAnonymizer::anonymizeLogFile(anonymizer, temporaryDir.filePath(u"does-not-exist.log"_s), destinationPath));
+        QVERIFY(!QFileInfo::exists(destinationPath));
+    }
+
+    void testAnonymizeLogToGzipDestinationFailsForTruncatedSource()
+    {
+        QTemporaryDir temporaryDir;
+        QVERIFY(temporaryDir.isValid());
+        const auto sourcePath = temporaryDir.filePath(u"truncated.log.gz"_s);
+        const auto destinationPath = temporaryDir.filePath(u"out.log.gz"_s);
+        QString content;
+        for (auto lineNumber = 0; lineNumber < 20000; ++lineNumber) {
+            content += u"line %1 value %2\n"_s.arg(lineNumber).arg(lineNumber * 7919);
+        }
+        QVERIFY(writeGzip(sourcePath, content));
+        QFile gzipFile(sourcePath);
+        QVERIFY(gzipFile.resize(gzipFile.size() / 2));
+
+        Anonymizer anonymizer;
+        QVERIFY(!DebugArchiveAnonymizer::anonymizeLogFile(anonymizer, sourcePath, destinationPath));
+        QVERIFY(!QFileInfo::exists(destinationPath)); // no partial log is left in the staging folder
+    }
+
+    // On Windows a non ASCII user name puts the temporary and log folders under such a path.
+    void testAnonymizeLogInNonAsciiDirectory()
+    {
+        QTemporaryDir temporaryDir;
+        QVERIFY(temporaryDir.isValid());
+        const auto directoryPath = temporaryDir.filePath(u"Müller 日本語"_s);
+        QVERIFY(QDir().mkpath(directoryPath));
+        const auto sourcePath = directoryPath + u"/nextcloud.log.gz"_s;
+        const auto destinationPath = directoryPath + u"/out.log.gz"_s;
+        QVERIFY(writeGzip(sourcePath, u"sync for username\n"_s));
+
+        Anonymizer anonymizer;
+        anonymizer.seedUser(u"username"_s);
+
+        QVERIFY(DebugArchiveAnonymizer::anonymizeLogFile(anonymizer, sourcePath, destinationPath));
+        QCOMPARE(QString::fromUtf8(readGzip(destinationPath)), u"sync for user1\n"_s);
     }
 
     void testMissingSourceFails()
